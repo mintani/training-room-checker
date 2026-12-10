@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>空き時間チェッカー</title>
+<meta name="description" content="大学トレーニングルームの時間帯ごとの混み具合の目安">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='9' width='3' height='6' rx='1' fill='%235560c0'/%3E%3Crect x='6.5' y='4' width='3' height='11' rx='1' fill='%235560c0'/%3E%3Crect x='12' y='7' width='3' height='8' rx='1' fill='%235560c0'/%3E%3C/svg%3E">
+<!-- 初回描画前にテーマを当てる（design.md 実装メモ：head のインライン classic script） -->
+<script>
+(function () {
+  var t = "system";
+  try { t = localStorage.getItem("theme") || "system"; } catch (e) {}
+  var dark = t === "dark" || (t === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  if (dark) document.documentElement.classList.add("dark");
+  document.documentElement.dataset.themeChoice = t;
+})();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Poppins:wght@500;600&display=swap">
+<style>
+/* Design — Aurora / Periwinkle（~/Desktop/design.md）
+   レイアウト：左列 260px 固定（日付・時期・おすすめ）、右列に時間帯グラフ、下段に1週間マップ。
+   左列の操作部品は結果の長さで動かない。 */
+:root {
+  --background: oklch(97% 0.012 275);
+  --foreground: oklch(30.5% 0 0);
+  --card: oklch(99.2% 0.004 275);
+  --primary: oklch(50% 0.155 275);
+  --primary-foreground: oklch(100% 0 0);
+  --secondary: oklch(92.8% 0.028 275);
+  --muted: oklch(94.5% 0.016 275);
+  --muted-foreground: oklch(46% 0 0);
+  --destructive: oklch(52% 0.2 27.3);
+  --border: oklch(30.5% 0 0 / 12%);
+  --input: oklch(30.5% 0 0 / 18%);
+  --ring: var(--primary);
+  /* 状態色（◎○△×）。色だけを信号にしない：記号と語を必ず添える */
+  --ok: oklch(48% 0.13 164);
+  --ok-soft: oklch(93% 0.045 164);
+  --fine: oklch(48% 0.07 164);
+  --fine-soft: oklch(96.5% 0.02 164);
+  --warn: oklch(52% 0.12 328);
+  --warn-soft: oklch(93.5% 0.04 328);
+  --bad: var(--destructive);
+  --bad-soft: oklch(93% 0.045 27.3);
+  --radius: 0.75rem; --radius-sm: calc(var(--radius) - 4px); --radius-md: calc(var(--radius) - 2px);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-short: 150ms; --dur-mid: 220ms;
+  --font-ui: "Poppins", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Meiryo", "Yu Gothic", sans-serif;
+  --font-body: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Meiryo", "Yu Gothic", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color-scheme: light;
+}
+:root.dark {
+  --background: oklch(17% 0.014 275);
+  --foreground: oklch(96% 0.005 275);
+  --card: oklch(22% 0.018 275);
+  --primary: oklch(78% 0.10 275);
+  --primary-foreground: oklch(20% 0.03 275);
+  --secondary: oklch(29% 0.018 275);
+  --muted: oklch(27% 0.018 275);
+  --muted-foreground: oklch(72% 0.02 275);
+  --destructive: oklch(70.4% 0.191 22.2);
+  --border: oklch(100% 0 0 / 12%);
+  --input: oklch(100% 0 0 / 16%);
+  --ok: oklch(85.6% 0.137 164);
+  --ok-soft: oklch(32% 0.06 164);
+  --fine: oklch(80% 0.07 164);
+  --fine-soft: oklch(26% 0.03 164);
+  --warn: oklch(81.6% 0.119 328);
+  --warn-soft: oklch(32% 0.06 328);
+  --bad-soft: oklch(32% 0.07 22.2);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--background); color: var(--foreground); font-family: var(--font-body); font-size: 14px; line-height: 1.6; padding-inline: 16px; }
+.mono, .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+h1, h2, h3, .ui, button, label, th { font-family: var(--font-ui); }
+h2 { font-size: 0.95rem; font-weight: 600; margin: 0 0 12px; }
+p { margin: 0; }
+
+.shell { max-width: 1120px; margin-inline: auto; padding-block: 20px 40px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.shell > * { min-width: 0; }
+header.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.wordmark { font-family: var(--font-ui); font-weight: 600; font-size: 1.15rem; letter-spacing: 0.01em; margin: 0; }
+.wordmark span { color: var(--muted-foreground); }
+
+.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+.main { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; align-items: start; }
+.side { display: grid; gap: 16px; }
+
+/* 入力 */
+.field { display: grid; gap: 6px; }
+.field + .field { margin-top: 12px; }
+.row + .field { margin-top: 14px; }
+label, .label { font-size: 0.78rem; font-weight: 500; color: var(--muted-foreground); }
+input[type=date], select {
+  font: inherit; font-family: var(--font-mono); font-size: 0.9rem; width: 100%;
+  padding: 7px 10px; border: 1px solid var(--input); border-radius: var(--radius-sm);
+  background: var(--card); color: var(--foreground);
+}
+select { font-family: var(--font-body); }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.row { display: flex; gap: 8px; }
+.row > * { flex: 1; }
+
+/* ボタン：ピル */
+.btn {
+  font-family: var(--font-ui); font-weight: 500; font-size: 0.85rem; line-height: 1;
+  padding: 9px 16px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--border); background: transparent; color: var(--foreground);
+  transition: transform var(--dur-short) var(--ease-out), background-color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out);
+}
+.btn:hover { transform: translateY(-1px); border-color: var(--primary); }
+.btn.primary { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+
+/* セグメントコントロール（選択面だけ影を許可） */
+.seg { display: inline-flex; padding: 3px; gap: 2px; background: var(--muted); border-radius: 999px; }
+.seg button {
+  font-family: var(--font-ui); font-weight: 500; font-size: 0.8rem; padding: 6px 14px; border: 0; border-radius: 999px;
+  background: transparent; color: var(--muted-foreground); cursor: pointer;
+  transition: background-color var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out);
+}
+.seg button[aria-pressed=true] { background: var(--card); color: var(--foreground); box-shadow: 0 1px 2px oklch(0% 0 0 / 10%); }
+
+/* 状態表示 */
+.date { font-family: var(--font-ui); font-weight: 600; font-size: 1.35rem; line-height: 1.2; }
+.season { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-family: var(--font-ui); font-weight: 500; font-size: 0.85rem; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.range { color: var(--muted-foreground); font-size: 0.8rem; margin-top: 2px; }
+.notice { margin-top: 10px; font-size: 0.82rem; color: var(--foreground); background: var(--secondary); border-radius: var(--radius-sm); padding: 8px 10px; }
+.notice:empty { display: none; }
+.kv { display: grid; gap: 10px; }
+.kv div { display: grid; gap: 2px; }
+.kv b { font-family: var(--font-ui); font-weight: 600; font-size: 0.95rem; }
+
+/* 時間帯グラフ（行の高さ・列幅は固定） */
+.chart { display: grid; grid-template-columns: 3.6em minmax(0, 1fr) 7.5em; gap: 5px 10px; align-items: center; }
+.chart .h { text-align: right; color: var(--muted-foreground); font-size: 0.8rem; }
+.track { height: 18px; background: var(--muted); border-radius: 4px; overflow: hidden; }
+.bar { height: 100%; border-radius: 4px; transition: width var(--dur-mid) var(--ease-out); }
+.val { display: flex; align-items: center; gap: 6px; font-size: 0.82rem; white-space: nowrap; }
+.axis { grid-column: 2; display: flex; justify-content: space-between; font-size: 0.72rem; color: var(--muted-foreground); }
+.chip { display: inline-flex; align-items: center; justify-content: center; min-width: 1.6em; padding: 0 4px; border-radius: 4px; font-weight: 700; font-family: var(--font-body); }
+.l0 .chip, .chip.l0, td.l0 { background: var(--ok-soft); color: var(--ok); }
+.l1 .chip, .chip.l1, td.l1 { background: var(--fine-soft); color: var(--fine); }
+.l2 .chip, .chip.l2, td.l2 { background: var(--warn-soft); color: var(--warn); }
+.l3 .chip, .chip.l3, td.l3 { background: var(--bad-soft); color: var(--bad); }
+.bar.l0 { background: var(--ok); } .bar.l1 { background: var(--fine); } .bar.l2 { background: var(--warn); } .bar.l3 { background: var(--bad); }
+
+/* 1週間マップ */
+.maphead { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.maphead h2 { margin: 0; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: separate; border-spacing: 3px; width: 100%; min-width: 620px; }
+th { font-size: 0.75rem; font-weight: 500; color: var(--muted-foreground); padding: 2px; }
+td { text-align: center; padding: 6px 0; border-radius: 4px; font-weight: 700; font-size: 0.9rem; }
+td.sel { outline: 2px solid var(--primary); outline-offset: -2px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 0.78rem; color: var(--muted-foreground); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+footer { color: var(--muted-foreground); font-size: 0.75rem; display: grid; gap: 4px; }
+
+@media (max-width: 760px) {
+  .main { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn, .seg button, .bar { transition: opacity 120ms linear; }
+  .btn:hover { transform: none; }
+}
+@media print { .seg, .btn { display: none; } }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <h1 class="wordmark"><span>トレーニングルーム</span> 空き時間チェッカー</h1>
+    <div class="seg" role="group" aria-label="表示テーマ" id="theme">
+      <button type="button" data-t="light">ライト</button>
+      <button type="button" data-t="dark">ダーク</button>
+      <button type="button" data-t="system">自動</button>
+    </div>
+  </header>
+
+  <div class="main">
+    <div class="side">
+      <section class="card" aria-label="日付の選択">
+        <div class="field"><label for="date">行きたい日</label><input type="date" id="date"></div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn primary" id="today" type="button">今日</button>
+          <button class="btn" id="tomorrow" type="button">明日</button>
+        </div>
+        <div class="field"><label for="wd">曜日と時期を直接選ぶ</label>
+          <div class="row"><select id="wd" aria-label="曜日"></select><select id="season" aria-label="時期"></select></div>
+        </div>
+      </section>
+
+      <section class="card" aria-live="polite">
+        <div class="date" id="dateLabel"></div>
+        <div class="season" id="seasonLabel"></div>
+        <div class="range" id="rangeLabel"></div>
+        <p class="notice" id="notice"></p>
+        <div class="kv" id="reco" style="margin-top:14px"></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2 id="chartTitle">時間帯ごとの混み具合</h2>
+      <div class="chart" id="chart" role="img"></div>
+      <div class="legend" id="legend1"></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="maphead">
+      <h2 id="mapTitle">1週間マップ</h2>
+      <div class="seg" role="group" aria-label="時期の切り替え" id="tabs"></div>
+    </div>
+    <div class="tablewrap"><table id="map"></table></div>
+    <div class="legend" id="legend2"></div>
+  </section>
+
+  <footer>
+    <p id="src"></p>
+    <p>記号の基準：◎ 2件未満／○ 2〜4件未満／△ 4〜6件未満／× 6件以上（1時間あたりの平均入室件数。定員にもとづく値とは別の目安）。</p>
+    <p>時期の区分：繁忙期＝4月第2月曜〜6月末／通常期＝7月と9月第4月曜〜12月末／閑散期＝それ以外。どちらの切り替え日も授業開始日の後の最初の月曜。</p>
+    <p>入室件数はゲートの読み取り回数で、人数とは別の延べ回数。退室の記録がないため在室人数は対象外。20時台は閉館が近く、おすすめの対象から除外。</p>
+  </footer>
+</div>
+
+<script>
+const DATA = {"source": "トレーニングルーム入室ゲートの読取記録(2024/5/1〜2026/9/24、月〜土・9〜20時台、2024年6月を除く)", "n": 20315, "thresholds": [2, 4, 6], "days": {"繁忙期": {"土": 24, "月": 26, "木": 26, "水": 25, "火": 26, "金": 26}, "通常期": {"土": 35, "月": 37, "木": 39, "水": 41, "火": 41, "金": 38}, "閑散期": {"土": 43, "月": 36, "木": 45, "水": 43, "火": 43, "金": 45}}, "avg": {"繁忙期": {"土": {"9": 1.04, "10": 1.71, "11": 2.29, "12": 2.42, "13": 2, "14": 1.75, "15": 2.08, "16": 2.25, "17": 2, "18": 1.04, "19": 0.92, "20": 0.38}, "月": {"9": 5.04, "10": 5.5, "11": 3.65, "12": 6.12, "13": 4.08, "14": 4.58, "15": 7.96, "16": 10.46, "17": 9.58, "18": 5.69, "19": 6.54, "20": 1.19}, "木": {"9": 3.69, "10": 3.08, "11": 4.42, "12": 5.73, "13": 6.35, "14": 6.19, "15": 11.54, "16": 5.85, "17": 4.62, "18": 5.19, "19": 5.12, "20": 1.38}, "水": {"9": 4.64, "10": 6.16, "11": 5.76, "12": 6.96, "13": 3.96, "14": 4.76, "15": 9.84, "16": 6.92, "17": 7.36, "18": 6.68, "19": 7.24, "20": 2.36}, "火": {"9": 5.31, "10": 6.23, "11": 2.92, "12": 4.42, "13": 6.81, "14": 6.69, "15": 6.58, "16": 7.58, "17": 10.35, "18": 5.62, "19": 5.69, "20": 1.08}, "金": {"9": 3.38, "10": 3.92, "11": 2.88, "12": 4.35, "13": 6.12, "14": 4.58, "15": 8, "16": 6.96, "17": 9.96, "18": 4.54, "19": 4.08, "20": 1.77}}, "通常期": {"土": {"9": 0.51, "10": 0.77, "11": 0.86, "12": 0.89, "13": 0.71, "14": 1.23, "15": 1.31, "16": 1.26, "17": 0.94, "18": 0.97, "19": 0.97, "20": 0.74}, "月": {"9": 3.08, "10": 2.22, "11": 3.59, "12": 1.95, "13": 1.41, "14": 2.11, "15": 3.49, "16": 3.92, "17": 5.3, "18": 3.73, "19": 3.76, "20": 0.97}, "木": {"9": 1.64, "10": 2.44, "11": 2.31, "12": 3.74, "13": 5.08, "14": 3.62, "15": 5.08, "16": 3.21, "17": 3.26, "18": 3.05, "19": 3.05, "20": 1.13}, "水": {"9": 2.93, "10": 2.22, "11": 2.32, "12": 2.46, "13": 2.15, "14": 2.85, "15": 3.29, "16": 3.44, "17": 3.17, "18": 3.9, "19": 3.32, "20": 0.95}, "火": {"9": 1.88, "10": 2.37, "11": 2.44, "12": 3.56, "13": 2.76, "14": 2.15, "15": 4, "16": 3.39, "17": 3.8, "18": 2.73, "19": 3.07, "20": 1.07}, "金": {"9": 3.24, "10": 4.08, "11": 2.87, "12": 2.47, "13": 3.32, "14": 2.63, "15": 4.03, "16": 3.53, "17": 4.45, "18": 2.76, "19": 2.5, "20": 0.71}}, "閑散期": {"土": {"9": 0.53, "10": 0.63, "11": 0.72, "12": 0.47, "13": 0.86, "14": 1.12, "15": 0.86, "16": 0.95, "17": 0.88, "18": 0.6, "19": 0.42, "20": 0.21}, "月": {"9": 1.56, "10": 0.86, "11": 1.28, "12": 0.92, "13": 1.19, "14": 1.5, "15": 2.25, "16": 1.53, "17": 2.25, "18": 2.14, "19": 1.69, "20": 0.47}, "木": {"9": 1, "10": 1.67, "11": 1.24, "12": 1.27, "13": 1.31, "14": 1.56, "15": 2.02, "16": 1.49, "17": 2.11, "18": 1.44, "19": 1.16, "20": 0.36}, "水": {"9": 1.72, "10": 1.49, "11": 1.6, "12": 0.95, "13": 1.14, "14": 1.4, "15": 1.37, "16": 2.3, "17": 1.65, "18": 1.56, "19": 1.44, "20": 0.58}, "火": {"9": 1.23, "10": 1.23, "11": 1.58, "12": 1.16, "13": 1.51, "14": 1.37, "15": 1.26, "16": 1.77, "17": 1.65, "18": 1.42, "19": 1.26, "20": 0.21}, "金": {"9": 1.89, "10": 1.29, "11": 1.53, "12": 1.47, "13": 1.18, "14": 1.67, "15": 1.73, "16": 1.93, "17": 1.64, "18": 1.16, "19": 0.91, "20": 0.22}}}};
+const HOURS = [9,10,11,12,13,14,15,16,17,18,19,20];
+const WDAYS = ["月","火","水","木","金","土"];
+const ALL_WD = ["日","月","火","水","木","金","土"];
+const SEASONS = ["繁忙期","通常期","閑散期"];
+const SEASON_DOT = { "繁忙期": "var(--bad)", "通常期": "var(--warn)", "閑散期": "var(--ok)" };
+const SEASON_RANGE = { "繁忙期": "4月第2月曜〜6月末", "通常期": "7月／9月第4月曜〜12月末", "閑散期": "1月〜4月第2月曜の前日／8月〜9月第4月曜の前日" };
+const SYM = ["◎","○","△","×"], LABEL = ["空いている","空きあり","やや混雑","混雑"];
+// 日本工業大学 年間行事予定の定期試験期間（授業期間に比べて入室が約4割少ない）
+const EXAMS = [["2024-07-24","2024-07-31"],["2025-01-21","2025-01-27"],["2025-02-03","2025-02-03"],
+               ["2025-07-26","2025-08-02"],["2026-01-21","2026-01-27"],["2026-02-02","2026-02-02"],
+               ["2026-07-23","2026-07-30"]];
+
+const $ = id => document.getElementById(id);
+const level = v => v < DATA.thresholds[0] ? 0 : v < DATA.thresholds[1] ? 1 : v < DATA.thresholds[2] ? 2 : 3;
+const fmt = v => v.toFixed(1);
+const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+function nthMonday(y, m, n) { const d = new Date(y, m-1, 1); const off = (8 - d.getDay()) % 7; return new Date(y, m-1, 1 + off + 7*(n-1)); }
+function seasonOf(d) {
+  const y = d.getFullYear(), m = d.getMonth()+1;
+  if (d >= nthMonday(y,4,2) && m <= 6) return "繁忙期";
+  if (m === 7 || (d >= nthMonday(y,9,4) && m <= 12)) return "通常期";
+  return "閑散期";
+}
+const inExam = s => EXAMS.some(([a,b]) => s >= a && s <= b);
+let state = { wd: "月", season: "繁忙期", date: null, tab: null };
+
+// テーマ（選択は保存。自動は OS の設定に追従）
+function applyTheme(t) {
+  try { localStorage.setItem("theme", t); } catch (e) {}
+  const dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.classList.toggle("dark", dark);
+  $("theme").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.t === t)));
+}
+$("theme").querySelectorAll("button").forEach(b => b.onclick = () => applyTheme(b.dataset.t));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  if ((document.documentElement.dataset.themeChoice || "system") === "system") applyTheme("system");
+});
+applyTheme(document.documentElement.dataset.themeChoice || "system");
+$("theme").querySelectorAll("button").forEach(b => b.addEventListener("click", () => document.documentElement.dataset.themeChoice = b.dataset.t));
+
+function legend(el) {
+  el.innerHTML = SYM.map((s,i) => `<span><span class="chip l${i}">${s}</span>${LABEL[i]}</span>`).join("") +
+                 `<span>単位：<span class="mono">件/時</span>（その時期・曜日の開館日1日あたり）</span>`;
+}
+
+function renderStatus() {
+  const s = state.season, wd = state.wd;
+  $("dateLabel").textContent = state.date ? `${state.date.getMonth()+1}月${state.date.getDate()}日（${ALL_WD[state.date.getDay()]}）` : `${wd}曜日`;
+  $("seasonLabel").innerHTML = `<span class="dot" style="background:${SEASON_DOT[s]}"></span>${s}`;
+  $("rangeLabel").textContent = SEASON_RANGE[s];
+  const notes = [];
+  if (state.date && state.date.getDay() === 0) notes.push("日曜日は原則閉館。月曜日の目安を表示しています。");
+  if (state.date && inExam(iso(state.date))) notes.push("定期試験期間。授業期間に比べて入室は約4割少ない傾向です。");
+  $("notice").textContent = notes.join(" ");
+  const vals = HOURS.map(h => ({ h, v: DATA.avg[s][wd][h] ?? 0 }));
+  const cand = vals.filter(x => x.h !== 20).sort((a,b) => a.v - b.v).slice(0,3).sort((a,b) => a.h - b.h);
+  const busy = vals.filter(x => level(x.v) === 3);
+  const peak = vals.reduce((a,b) => b.v > a.v ? b : a);
+  $("reco").innerHTML = `
+    <div><span class="label">おすすめ</span><b>${cand.map(x => `<span class="num">${x.h}</span>時台`).join("・")}</b></div>
+    <div><span class="label">${busy.length ? "混雑（×）" : "いちばん多い時間帯"}</span><b>${busy.length ? busy.map(x => `<span class="num">${x.h}</span>時台`).join("・") : `<span class="num">${peak.h}</span>時台`}</b></div>
+    <div><span class="label">集計に使った日数</span><b><span class="num">${DATA.days[s][wd]}</span>日分の平均</b></div>`;
+}
+
+function renderChart() {
+  const s = state.season, wd = state.wd;
+  const vals = HOURS.map(h => DATA.avg[s][wd][h] ?? 0);
+  const max = 12;   // 軸は全時期で固定（時期を切り替えても目盛りが動かない）
+  $("chartTitle").textContent = `時間帯ごとの混み具合 — ${s}・${wd}曜日`;
+  $("chart").innerHTML = vals.map((v,i) => {
+    const lv = level(v);
+    return `<div class="h num">${HOURS[i]}時</div>
+      <div class="track"><div class="bar l${lv}" style="width:${Math.min(100, v/max*100).toFixed(1)}%"></div></div>
+      <div class="val l${lv}"><span class="chip">${SYM[lv]}</span><span class="num">${fmt(v).padStart(4, " ")}</span><span>件</span></div>`;
+  }).join("") + `<div></div><div class="axis num"><span>0</span><span>3</span><span>6</span><span>9</span><span>12件/時</span></div><div></div>`;
+  $("chart").setAttribute("aria-label", `${s}の${wd}曜日、9時台から20時台の平均入室件数`);
+}
+
+function renderMap() {
+  const s = state.tab || state.season;
+  $("tabs").innerHTML = SEASONS.map(x => `<button type="button" aria-pressed="${x === s}" data-s="${x}">${x}</button>`).join("");
+  $("tabs").querySelectorAll("button").forEach(b => b.onclick = () => { state.tab = b.dataset.s; renderMap(); });
+  $("mapTitle").textContent = `1週間マップ — ${s}`;
+  let html = `<thead><tr><th>曜日</th>${HOURS.map(h => `<th class="num">${h}時</th>`).join("")}</tr></thead><tbody>`;
+  for (const wd of WDAYS) {
+    html += `<tr><th>${wd}</th>` + HOURS.map(h => {
+      const v = DATA.avg[s][wd][h] ?? 0, lv = level(v);
+      const sel = (s === state.season && wd === state.wd) ? " sel" : "";
+      return `<td class="l${lv}${sel}" title="${wd}曜 ${h}時台：${fmt(v)}件/時">${SYM[lv]}</td>`;
+    }).join("") + `</tr>`;
+  }
+  $("map").innerHTML = html + "</tbody>";
+}
+
+function render() { renderStatus(); renderChart(); renderMap(); }
+function setDate(d) {
+  state.date = d; state.season = seasonOf(d);
+  state.wd = d.getDay() === 0 ? "月" : ALL_WD[d.getDay()];
+  state.tab = null;
+  $("date").value = iso(d); $("wd").value = state.wd; $("season").value = state.season;
+  render();
+}
+$("wd").innerHTML = WDAYS.map(w => `<option value="${w}">${w}曜日</option>`).join("");
+$("season").innerHTML = SEASONS.map(s => `<option value="${s}">${s}</option>`).join("");
+$("date").onchange = e => { if (e.target.value) { const [y,m,dd] = e.target.value.split("-").map(Number); setDate(new Date(y, m-1, dd)); } };
+$("wd").onchange = e => { state.wd = e.target.value; state.date = null; $("date").value = ""; render(); };
+$("season").onchange = e => { state.season = e.target.value; state.tab = null; state.date = null; $("date").value = ""; render(); };
+$("today").onclick = () => setDate(new Date());
+$("tomorrow").onclick = () => { const d = new Date(); d.setDate(d.getDate()+1); setDate(d); };
+legend($("legend1")); legend($("legend2"));
+$("src").innerHTML = `データ：${DATA.source}　<span class="mono">n=${DATA.n.toLocaleString()}</span>件`;
+setDate(new Date());
+</script>
+</body>
+</html>
